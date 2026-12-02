@@ -27,6 +27,9 @@ pip-*/
 .pio-wheels/
 .pio-core/
 .pio/
+.pio-pylib/
+.pio-tmp2/
+.pip-tmp/
 
 # ACL repair reports and backups
 .acl-recovery/
@@ -51,3 +54,9 @@ Desktop.ini
 tools/dart_typecheck/lib/service/sync/onepage_progress_merge.dart
 tools/dart_typecheck/.dart_tool/
 tools/dart_typecheck/pubspec.lock
+
+# Cross-compile output (tools/crosscompile_anx.py)
+.riscv-obj/
+
+# Scratch tree for tools/check_mock_webdav.py (created and removed per run)
+.mockcheck-tmp/
