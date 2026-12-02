@@ -37,3 +37,10 @@ Desktop.ini
 .vscode/
 .idea/
 .DS_Store
+
+# Local Dart SDK for syntax/executable checks (see tools/README.md).
+# ~230MB extracted plus the download archive; neither belongs in the repo.
+.dart-sdk/
+.dart-sdk-dl/
+.pub-cache/
+.dart-probe/
