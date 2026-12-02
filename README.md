@@ -22,8 +22,8 @@
 ```
 D:\code\anx-onepage\
 ├── README.md          本文件
-├── docs\              协议、架构、开发环境、路线图、事故复盘
-├── tools\             mock WebDAV / 三个检查脚本
+├── docs\              协议、架构、开发环境、路线图、事故复盘、交接状态
+├── tools\             mock WebDAV + 十八项验证脚本
 ├── firmware\          clone of enoonmi/crosspoint-onepage（含嵌套 submodule）
 └── anx-reader\        clone of enoonmi/anx-reader
 ```
@@ -59,54 +59,56 @@ Puya PY25Q128HA 必须 `--no-stub`。详见 [docs/03-dev-environment.md](docs/03
 
 ## 当前进度
 
-**M1–M5 与 anx-reader 侧补丁都已完成**，五项本机验证全部通过：
+**M1–M5 与 anx-reader 侧补丁都已完成**，十八项本机验证全部通过：
 
 | 验证 | 结果 |
 |---|---|
-| 纯逻辑单测（固件） | `317 checks, 0 failures` |
+| 纯逻辑单测（固件） | `2363 checks, 0 failures` |
+| 真实 RISC-V 交叉编译 | `CROSS-COMPILE OK`（12 文件，零警告） |
 | IO 层编译 + 链接 + 冒烟 | `IO LAYER SMOKE OK` |
-| UI 引用检查 | `UI REFERENCE CHECK OK` |
-| anx-reader 补丁引用检查 | `ANX PATCH REFERENCE CHECK OK` |
-| **跨语言契约对拍** | `CONTRACT VERIFIED` |
+| UI 引用 / 签名 / i18n / 流程 / 远端安全 | 全 OK |
+| 文档自洽 | `DOCS NUMBERS OK` |
+| mock WebDAV 端到端 + 自身契约 | `SESSION VERIFIED` / `MOCK CONTRACT OK` |
+| Dart 语法 / 类型 / 行为 / 跨语言闭环 | 全 OK |
 
 ```powershell
 cd firmware
-powershell -ExecutionPolicy Bypass -File tests\host\run_tests.ps1   # 317 断言
-python tests\host\check_io_layer.py                                  # 编译+链接+冒烟
-python tests\host\check_ui_refs.py                                   # UI 引用检查
-python ..\tools\check_anx_patch.py                                   # anx-reader 引用检查
-python ..\tools\verify_contract.py                                   # 两端契约对拍
+powershell -ExecutionPolicy Bypass -File tests\host\run_tests.ps1   # 2363 断言
+python ..\tools\crosscompile_anx.py                                  # 真实 RISC-V 编译
 ```
 
-最后一项值得单独说明：`verify_contract.py` 会**编译并运行固件真实的进度管线**，
-把产出的 `progress.json` 交给**按手机端规则实现的解析器**再读一遍，确认两端
-在路径、schema、字段名、单位、时间戳语义上真的对得上。这不是文档里的断言，
-是可执行的检查。
+完整十八项与每项的作用见 [tools/README.md](tools/README.md)。
 
 代码在 [enoonmi/crosspoint-onepage@main](https://github.com/enoonmi/crosspoint-onepage) 与
 [enoonmi/anx-reader@develop](https://github.com/enoonmi/anx-reader/tree/develop)。
 
 > ⚠️ **以上全部是开发机验证，零真机。** 三条硬限制：
-> 1. **PlatformIO 装不上**（沙箱不允许删除 pip 的临时目录）→ 固件整体交叉编译
->    `pio run -e onepage` 从未跑过，`lib/AnxSyncIo/` 与两个 UI 文件从未被
->    PlatformIO 编译，签名/类型错误未验证。
-> 2. **没有 Dart SDK** → anx-reader 补丁从未 `dart analyze`，类型与 null safety 未验证。
+> 1. **PlatformIO 装不上**（沙箱不允许删除 pip 的临时目录）→ 固件整体编译**与链接**
+>    从未跑过，`lib/AnxSyncIo/` 与两个 UI 文件从未被真实工具链编译。
+>    （`lib/AnxSync` 的 12 个文件另走真实 `riscv32-esp-elf` 编译，见上表。）
+> 2. **`dart analyze` 不可行**（`pub get` 需子进程）→ 跨文件类型错误未查。
+>    语法/类型/行为三层已覆盖，但那不等于 analyze。
 > 3. **没有真机** → 渲染、按键、功耗、TLS 握手、SD 写入全部未验证。
 
 ## 路线
 
 - [x] 确认硬件/固件已覆盖阅读引擎、中文、HTTPS、进度映射
 - [x] 建立三个仓库并 fork 到 GitHub 账户
-- [x] **M1**：纯逻辑核心（时间/解析/路径/决策/JSON）+ 317 断言 + 真实 HTTP 对拍
+- [x] **M1**：纯逻辑核心（时间/解析/路径/决策/JSON）+ 真实 HTTP 对拍
 - [x] **M2**：`AnxWebDavClient` + `AnxCredentialStore`（编译链接验证）
 - [x] **M3/M4**：进度双向（`AnxProgressLocator/Bridge/Store`，边界语义由测试锁定）
 - [x] **M5**：设置页 + 同步 Activity + 菜单接入 + 13 个 i18n 键
 - [x] **anx-reader patch**：`onepage_progress_merge.dart` + `sync.dart` 接线
 - [x] **跨语言契约对拍**
+- [x] **真实 RISC-V 交叉编译**（`lib/AnxSync` 12 文件零警告）
+- [x] **确定性 fuzz**（从 IO 层抽出 5 个可测模块，抓到 3 个真 bug）
 - [ ] 真机验证（需硬件）
-- [ ] PlatformIO 交叉编译（需可用的工具链环境）
+- [ ] 固件整体编译与链接（需可用的 PlatformIO 环境）
 
 详细拆解与阻塞点见 [docs/04-roadmap.md](docs/04-roadmap.md)。
+**想接手或判断「哪些已验证、哪些没有」，先看
+[docs/08-handover.md](docs/08-handover.md)** —— 它按验证层逐项说明每一层证明了什么、
+以及**没有**证明什么。
 
 ## 关键约束（务必先读）
 
