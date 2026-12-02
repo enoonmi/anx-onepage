@@ -19,6 +19,7 @@
 | `dart_merge_tests.dart` | **可执行**的 Dart 合并逻辑测试（需 SDK，见下） |
 | `run_dart_typecheck.py` | 用桩包对**真实** Dart 合并文件做类型检查 |
 | `check_merge_integration.py` | **跨语言闭环**：把设备真实写出的 `progress.json` 交给 Dart 合并，断言手机侧结果 |
+| `check_mock_webdav.py` | **验证 mock 本身**：钉住同步所依赖的 WebDAV 行为（Depth、collection 标记、401、404） |
 | `crosscompile_anx.py` | 用真实 RISC-V 工具链交叉编译 `lib/AnxSync` |
 | `check_stub_fidelity.py` | 确认 host 测试桩不比真实头文件更宽松 |
 | `check_ui_signatures.py` | 核对 UI 调用签名与固件一致 |
@@ -40,6 +41,12 @@
 文档流进合并代码**。如果固件把 `reading_percentage` 写成字符串、或 `updated_at`
 用毫秒，契约检查可能在它检查的字段上通过，而合并静默跳过每一条——「合并了零条」
 和「没东西可合并」看起来一模一样。
+
+`check_mock_webdav.py` 验证的是**其他检查所依赖的地基**：`e2e_session.py` 和
+`verify_contract.py` 都只跟这个 mock 说话。如果 mock 比真实服务器宽松，那些结论
+就建立在「在 Nextcloud 上会失败」的行为上——**一个对什么都答「没问题」的 mock
+比没有 mock 更糟**，因为它把未知变成了虚假的确定性。22 条断言钉住了同步真正依赖
+的那些行为。
 
 ## Dart SDK（可选，但强烈建议）
 
