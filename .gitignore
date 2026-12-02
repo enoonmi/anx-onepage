@@ -38,9 +38,16 @@ Desktop.ini
 .idea/
 .DS_Store
 
-# Local Dart SDK for syntax/executable checks (see tools/README.md).
+# Local Dart SDK for syntax/type/executable checks (see tools/README.md).
 # ~230MB extracted plus the download archive; neither belongs in the repo.
 .dart-sdk/
 .dart-sdk-dl/
 .pub-cache/
 .dart-probe/
+.dart-typecheck/
+
+# The type-check harness stages a copy of the real merge file here at run time and
+# deletes it afterwards; it must never be committed from this location.
+tools/dart_typecheck/lib/service/sync/onepage_progress_merge.dart
+tools/dart_typecheck/.dart_tool/
+tools/dart_typecheck/pubspec.lock
