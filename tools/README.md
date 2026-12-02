@@ -14,8 +14,11 @@
 |---|---|
 | `verify_contract.py` | 跑 C++ 探针，比对固件写出与 Dart 侧读取的**数据契约**（字段名、类型、边界百分比） |
 | `check_call_graph.py` | 找出「声明了却没有任何生产调用方」的公开函数——本项目最严重的两个缺陷都是这一类 |
+| `check_i18n_keys.py` | 反查：代码里 `tr(STR_...)` 用到的键是否都在 `english.yaml` 里定义 |
 | `check_dart_invariants.py` | 静态核对 Dart 合并代码的关键守卫（CFI 不可写、时间戳严格更新、近似相等防抖） |
 | `dart_merge_tests.dart` | **可执行**的 Dart 合并逻辑测试（需 SDK，见下） |
+| `run_dart_typecheck.py` | 用桩包对**真实** Dart 合并文件做类型检查 |
+| `crosscompile_anx.py` | 用真实 RISC-V 工具链交叉编译 `lib/AnxSync` |
 | `check_stub_fidelity.py` | 确认 host 测试桩不比真实头文件更宽松 |
 | `check_ui_signatures.py` | 核对 UI 调用签名与固件一致 |
 | `check_anx_patch.py` | 核对 anx-reader 侧补丁引用完整 |
@@ -24,6 +27,11 @@
 `check_dart_invariants.py` 存在的理由：`verify_contract.py` 只能证明**数据**能穿过
 边界，证明不了**行为**。这个脚本读源码，断言那些一旦丢失就会静默出错的判断。
 它是形状检查，不等于类型检查。
+
+`check_i18n_keys.py` 是**反向**检查：不是问「yaml 里的键有没有被用到」，而是问
+「代码用的键有没有定义」。前者是整洁问题，后者是**编译失败**——`tr(STR_X)` 只在
+关键生成过时才能编过，而这个环境永远编不了整个固件，所以这种错只会暴露在有完整
+工具链的机器上。
 
 ## Dart SDK（可选，但强烈建议）
 
