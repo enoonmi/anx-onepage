@@ -14,10 +14,11 @@ probe and compares field names, types and the boundary percentage. What it canno
 check is the Dart side's *behaviour*.
 
 A Dart SDK is now available locally (see tools/README.md), which makes two things
-possible that were not before: `dart format` parses the file, and
-tools/dart_merge_tests.dart executes the merge decisions. Both found real defects
-on first use. What neither can do is `dart analyze` over the whole package - pub get
-needs to spawn `cmd /c git`, which the sandbox blocks.
+possible that were not before: `dart format` parses the file, tools/run_dart_typecheck.py
+type-checks it against stubs, and tools/dart_merge_tests.dart executes the merge
+decisions. All three found real defects on first use. What none can do is
+`dart analyze` over the whole package - pub get needs to spawn `cmd /c git`, which
+the sandbox blocks.
 
 So this file stays: it reads the Dart source and asserts the specific decisions that
 make the merge safe, as a fast guard against a refactor quietly dropping one. Those
@@ -29,12 +30,12 @@ decisions are small, load-bearing, and each fails silently:
      skipped rather than applied.
   3. The near-equal check exists, so an unchanged position does not bump
      update_time and ping-pong between device and phone forever.
-  4. The merge is reachable from the sync flow at all. Twice in this project a
+  4. The write preserves the incoming timestamp instead of stamping "now".
+  5. The merge is reachable from the sync flow at all. Twice in this project a
      capability existed and nothing called it.
 
-This is a source-shape check, not a type check. It cannot prove the Dart compiles.
-It can prove that a future edit which drops one of these guards fails loudly here
-instead of silently on a user's phone.
+This is a source-shape check, not a type check. It can prove that a future edit which
+drops one of these guards fails loudly here instead of silently on a user's phone.
 
 Usage:
     python tools/check_dart_invariants.py
@@ -158,6 +159,28 @@ def main() -> int:
         "the near-equal guard (abs() < 0.001) must survive, or sync ping-pongs",
     )
 
+    # ---- 3b. The write must preserve the device's timestamp -------------------
+    #
+    # BookDao.updateBook() sets `book.updateTime = DateTime.now()` before writing,
+    # so using it here would
+    #   - make every merged book look freshly modified, reordering the library
+    #     (selectBooks orders by update_time DESC), and
+    #   - leave the phone's entry looking newer than the device's on the next
+    #     exchange, so the device's position could never win again.
+    #
+    # The merge must call the purpose-built writer instead.
+    c.require(
+        "timestamp",
+        "updateReadingProgress" in merge,
+        "the merge must write through updateReadingProgress, which preserves the "
+        "device timestamp",
+    )
+    c.require(
+        "timestamp",
+        "updateBook(" not in merge,
+        "the merge must not call updateBook(), which stamps updateTime = now()",
+    )
+
     # ---- 4. Percentage is clamped ---------------------------------------------
     #
     # A device writing 1.5 or -0.2 must not put an out-of-range value in the DB.
@@ -207,8 +230,7 @@ def main() -> int:
     # ---- 7. Field names match the model ---------------------------------------
     #
     # These are the three fields the merge reads or writes on Book. If the model
-    # renames one, the merge breaks in a way no compile would catch (Dart would, but
-    # no Dart toolchain has ever run over this code).
+    # renames one the merge breaks, and the type-check harness only sees the stub.
     for field in ("filePath", "readingPercentage", "updateTime"):
         c.require(
             "model",
