@@ -8,6 +8,23 @@
 |---|---|---|
 | `mock_webdav.py` | 纯 Python 标准库的 WebDAV 服务器，摆出安读的 `anx/` 目录结构，带 Basic Auth | ✅ 已用于端到端对拍 |
 
+## 验证脚本（每次改动都应全部通过）
+
+| 脚本 | 用途 |
+|---|---|
+| `verify_contract.py` | 跑 C++ 探针，比对固件写出与 Dart 侧读取的**数据契约**（字段名、类型、边界百分比） |
+| `check_call_graph.py` | 找出「声明了却没有任何生产调用方」的公开函数——本项目最严重的两个缺陷都是这一类 |
+| `check_dart_invariants.py` | 静态核对 Dart 合并代码的关键守卫（CFI 不可写、时间戳严格更新、近似相等防抖） |
+| `check_stub_fidelity.py` | 确认 host 测试桩不比真实头文件更宽松 |
+| `check_ui_signatures.py` | 核对 UI 调用签名与固件一致 |
+| `check_anx_patch.py` | 核对 anx-reader 侧补丁引用完整 |
+| `check_workflows.py` | 校验 CI workflow YAML 结构 |
+
+`check_dart_invariants.py` 存在的理由：本机没有 Dart SDK，`dart analyze` 从未跑过，
+Dart 侧逻辑从未执行。`verify_contract.py` 只能证明**数据**能穿过边界，证明不了
+**行为**。这个脚本读源码，断言那些一旦丢失就会静默出错的判断。
+它是形状检查，不等于类型检查。
+
 ## 规划中
 
 | 脚本 | 用途 | 状态 |
