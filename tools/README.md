@@ -18,6 +18,7 @@
 | `check_dart_invariants.py` | 静态核对 Dart 合并代码的关键守卫（CFI 不可写、时间戳严格更新、近似相等防抖） |
 | `dart_merge_tests.dart` | **可执行**的 Dart 合并逻辑测试（需 SDK，见下） |
 | `run_dart_typecheck.py` | 用桩包对**真实** Dart 合并文件做类型检查 |
+| `check_merge_integration.py` | **跨语言闭环**：把设备真实写出的 `progress.json` 交给 Dart 合并，断言手机侧结果 |
 | `crosscompile_anx.py` | 用真实 RISC-V 工具链交叉编译 `lib/AnxSync` |
 | `check_stub_fidelity.py` | 确认 host 测试桩不比真实头文件更宽松 |
 | `check_ui_signatures.py` | 核对 UI 调用签名与固件一致 |
@@ -32,6 +33,13 @@
 「代码用的键有没有定义」。前者是整洁问题，后者是**编译失败**——`tr(STR_X)` 只在
 关键生成过时才能编过，而这个环境永远编不了整个固件，所以这种错只会暴露在有完整
 工具链的机器上。
+
+`check_merge_integration.py` 补的是**闭环缺口**：
+`e2e_session.py` 证明设备写出了 `progress.json`，`dart_merge_tests.dart` 用手写
+文档测合并，`verify_contract.py` 比对字段名和类型——但**没有一处让设备真实写出的
+文档流进合并代码**。如果固件把 `reading_percentage` 写成字符串、或 `updated_at`
+用毫秒，契约检查可能在它检查的字段上通过，而合并静默跳过每一条——「合并了零条」
+和「没东西可合并」看起来一模一样。
 
 ## Dart SDK（可选，但强烈建议）
 
