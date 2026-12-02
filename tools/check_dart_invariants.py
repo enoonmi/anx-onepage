@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Check the Dart merge code still honours the invariants the firmware relies on.
+
+Why this exists
+---------------
+The OnePage progress sync is two codebases in two languages that never share a
+compiler:
+
+  firmware/  C++   writes anx/onepage/progress.json
+  anx-reader/ Dart  reads it and merges into tb_books
+
+tools/verify_contract.py proves the *data* survives the crossing: it runs a C++
+probe and compares field names, types and the boundary percentage. What it cannot
+check is the Dart side's *behaviour*, because no Dart SDK exists on this machine -
+`dart analyze` has never run, and the merge logic has never executed.
+
+So this file does the one thing that is possible offline: it reads the Dart source
+and asserts the specific decisions that make the merge safe. Those decisions are
+small, load-bearing, and easy to lose in a refactor:
+
+  1. Only `reading_percentage` is written. `last_read_position` (the EPUB CFI) must
+     never be touched - the e-reader has no DOM and cannot produce a valid one.
+  2. An entry is applied only when strictly newer. A stale device must not drag the
+     phone backwards.
+  3. The near-equal check exists, so an unchanged position does not bump
+     update_time and ping-pong between device and phone forever.
+  4. The merge is reachable from the sync flow at all. Twice in this project a
+     capability existed and nothing called it.
+
+This is a source-shape check, not a type check. It cannot prove the Dart compiles.
+It can prove that a future edit which drops one of these guards fails loudly here
+instead of silently on a user's phone.
+
+Usage:
+    python tools/check_dart_invariants.py
+"""
+
+from __future__ import annotations
+
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+MERGE = ROOT / "anx-reader" / "lib" / "service" / "sync" / "onepage_progress_merge.dart"
+SYNC_PROVIDER = ROOT / "anx-reader" / "lib" / "providers" / "sync.dart"
+BOOK_MODEL = ROOT / "anx-reader" / "lib" / "models" / "book.dart"
+
+
+def strip_comments(text: str) -> str:
+    """Remove // and /* */ comments so prose cannot satisfy a check."""
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+    text = re.sub(r"//[^\n]*", "", text)
+    return text
+
+
+class Checker:
+    def __init__(self) -> None:
+        self.problems: list[str] = []
+        self.checked = 0
+
+    def require(self, box: str, condition: bool, message: str) -> None:
+        self.checked += 1
+        if not condition:
+            self.problems.append(f"{box}: {message}")
+
+    def report(self) -> int:
+        if self.problems:
+            for problem in self.problems:
+                print(f"  FAIL {problem}")
+            print(f"\n{len(self.problems)} of {self.checked} invariant(s) broken")
+            return 1
+        print(f"  {self.checked} invariant(s) hold")
+        print("\nDART INVARIANTS OK")
+        print("Note: source-shape only. It does not prove the Dart compiles or runs.")
+        return 0
+
+
+def main() -> int:
+    for path in (MERGE, SYNC_PROVIDER, BOOK_MODEL):
+        if not path.is_file():
+            print(f"ERROR: missing {path}", file=sys.stderr)
+            return 1
+
+    merge_raw = MERGE.read_text(encoding="utf-8", errors="replace")
+    merge = strip_comments(merge_raw)
+    sync = strip_comments(SYNC_PROVIDER.read_text(encoding="utf-8", errors="replace"))
+    model = strip_comments(BOOK_MODEL.read_text(encoding="utf-8", errors="replace"))
+
+    c = Checker()
+
+    # ---- 1. The CFI must never be written --------------------------------------
+    #
+    # `last_read_position` is a foliate-js CFI. The e-reader cannot produce one, so
+    # writing anything here would move the phone's precise position to a spot the
+    # renderer may not even resolve. The merge must only touch the percentage.
+    c.require(
+        "cfi",
+        "lastReadPosition" not in merge,
+        "the merge must not mention lastReadPosition at all - the CFI belongs to "
+        "foliate-js and the device cannot produce one",
+    )
+    c.require(
+        "cfi",
+        "readingPercentage" in merge,
+        "the merge must write readingPercentage, otherwise it does nothing",
+    )
+
+    # ---- 2. Strictly-newer timestamp guard ------------------------------------
+    #
+    # `!updatedAt.isAfter(book.updateTime)` skips equal AND older. If this becomes
+    # `!>=` or the guard disappears, a device that has been sitting in a drawer
+    # rewrites the phone's progress backwards on every sync.
+    c.require(
+        "timestamp",
+        "isAfter" in merge,
+        "the timestamp guard must use isAfter (strictly newer)",
+    )
+    c.require(
+        "timestamp",
+        re.search(r"updatedAt\s*!=\s*null\s*&&\s*!updatedAt\.isAfter", merge) is not None,
+        "the guard must be `updatedAt != null && !updatedAt.isAfter(book.updateTime)`",
+    )
+
+    # ---- 3. Near-equal guard ---------------------------------------------------
+    #
+    # Without this, applying a percentage that is already stored still bumps
+    # update_time, which makes the book look modified to the firmware on its next
+    # scan, which re-uploads, forever.
+    c.require(
+        "no-op",
+        re.search(r"\.abs\(\)\s*<\s*0\.001", merge) is not None,
+        "the near-equal guard (abs() < 0.001) must survive, or sync ping-pongs",
+    )
+
+    # ---- 4. Percentage is clamped ---------------------------------------------
+    #
+    # A device writing 1.5 or -0.2 must not put an out-of-range value in the DB.
+    c.require(
+        "clamp",
+        "clamp(0.0, 1.0)" in merge or "clamp(0, 1)" in merge,
+        "the incoming percentage must be clamped to [0,1]",
+    )
+
+    # ---- 5. Type guards on the JSON -------------------------------------------
+    #
+    # The document comes off a network and may be anything. Dart is dynamically
+    # typed at this boundary, so each field needs an explicit type test.
+    c.require(
+        "types",
+        re.search(r"entry\['reading_percentage'\]", merge) is not None
+        and re.search(r"percentage\s+is!\s+num", merge) is not None,
+        "reading_percentage must be type-checked as num before use",
+    )
+    c.require(
+        "types",
+        re.search(r"filePath\s+is!\s+String", merge) is not None,
+        "file_path must be type-checked as String before use",
+    )
+    c.require(
+        "types",
+        re.search(r"books\s+is!\s+List", merge) is not None,
+        "the books field must be type-checked as List",
+    )
+
+    # ---- 6. The merge is actually called ---------------------------------------
+    #
+    # Twice in this project a fully written capability had no caller and the
+    # feature silently did nothing. The merge must be reachable from the sync
+    # flow, and its failure must not abort the rest of the sync.
+    c.require(
+        "wiring",
+        "OnepageProgressMerge.mergeFromClient" in sync,
+        "the merge must be called from the sync provider, or it never runs",
+    )
+    c.require(
+        "wiring",
+        re.search(r"try\s*\{[^}]*OnepageProgressMerge", sync, re.DOTALL) is not None,
+        "the call must be inside a try block so a bad document cannot fail the sync",
+    )
+
+    # ---- 7. Field names match the model ---------------------------------------
+    #
+    # These are the three fields the merge reads or writes on Book. If the model
+    # renames one, the merge breaks in a way no compile would catch (Dart would, but
+    # no Dart toolchain has ever run over this code).
+    for field in ("filePath", "readingPercentage", "updateTime"):
+        c.require(
+            "model",
+            re.search(rf"\b{field}\b", model) is not None,
+            f"Book must still have a {field} field",
+        )
+
+    # ---- 8. The remote path matches the firmware's ----------------------------
+    c.require(
+        "path",
+        re.search(r"remotePath\s*=\s*'anx/onepage/progress\.json'", merge) is not None,
+        "the remote path must stay anx/onepage/progress.json",
+    )
+
+    return c.report()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
