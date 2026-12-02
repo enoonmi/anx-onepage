@@ -10,7 +10,9 @@
 已证明可行：PlatformIO 本体能装能跑（绕开 pip）。
 未能实现：安装平台包与工具链（PlatformIO 自己的临时目录机制被沙箱禁止）。
 
-## 三层限制，逐层记录
+**但绕开 PlatformIO 直接调工具链是可行的**，纯逻辑层已能交叉编译（见第 4 层）。
+
+## 各层限制，逐层记录
 
 ### 第 1 层：pip 装不上 —— **已绕过**
 
@@ -77,7 +79,7 @@ for d in base.iterdir():
 跑了 ACL 诊断工具确认：4 个上层目录补上了缺失的 `WRITE_OWNER` 并**验证通过**
 （`GRANTED=4 REFUSED=0`），但原操作仍然失败——说明权限不是这一层的原因。
 
-## 为什么不再继续试
+## 为什么不再继续试 PlatformIO
 
 理论上还可以：fork PlatformIO 改掉它的临时目录逻辑。但那已经不是「验证本项目
 代码」，而是「修一个第三方工具在特定沙箱下的兼容性」，与本目标无关。
@@ -89,9 +91,78 @@ for d in base.iterdir():
 | `tools/bootstrap_pio.py` | 任何没有 pip 权限的环境里装 PlatformIO |
 | `tools/pio.py` | 上述安装的 pio 替代入口 |
 | `tools/install_platform.py` | 手动装 espressif32 平台（到第 2 层为止可用） |
+| `tools/crosscompile_anx.py` | **绕开 PlatformIO 直接交叉编译 `lib/AnxSync`（可行，见下）** |
 
-这三个在**正常环境**（有完整权限的机器或 CI）里没有用武之地，但在**受限环境**
+前三个在**正常环境**（有完整权限的机器或 CI）里没有用武之地，但在**受限环境**
 里是唯一的出路。留着。
+
+## 第 4 层尝试：绕开 PlatformIO 直接调工具链 —— **对纯逻辑层成功**
+
+`pio run` 走不通，但它做的事可以拆开手动做：
+
+1. 从 PyPI 直接下 wheel、解压 → PlatformIO + 13 个依赖可导入（上面的 `bootstrap_pio.py`
+   已覆盖这一步，实测 `python -m platformio --version` 返回 6.2.0）
+2. 从 `pioarduino/registry` 与 `dl.registry.platformio.org` 直接下平台包、Arduino
+   框架、`riscv32-esp-elf` GCC 14.2.0，用 Python 的 `zipfile`/`tarfile` 解压到
+   `.pio-core/packages/`
+3. 有了工具链，**不再需要 PlatformIO**，直接调编译器
+
+```powershell
+python tools\crosscompile_anx.py
+```
+
+```
+toolchain: riscv32-esp-elf-g++.exe
+target:    -march=rv32imc_zicsr_zifencei -mabi=ilp32
+  ok   AnxHttpDate.cpp       (RISC-V)
+  ok   AnxPathMap.cpp        (RISC-V)
+  ok   AnxProgressBridge.cpp (RISC-V)
+  ok   AnxProgressJson.cpp   (RISC-V)
+  ok   AnxProgressLocator.cpp(RISC-V)
+  ok   AnxPropfindParser.cpp (RISC-V)
+  ok   AnxSyncPlan.cpp       (RISC-V)
+  7 file(s) compiled for ESP32-C61, no warnings
+CROSS-COMPILE OK
+```
+
+ELF 头确认 `e_machine=243`（RISC-V）、ELF32、小端。
+
+两个下载细节，踩过才知道：
+
+- `platform.json` 里 `packages.*.version` 字段放的是**版本号**，不是 URL；
+  对 pioarduino 平台而言真实地址要从 `api.registry.platformio.org` 查。
+- `dl.registry.platformio.org` 对空 UA 与浏览器 UA 都返回 **403**，
+  必须带 `User-Agent: PlatformIO/6.2.0`。
+
+这一层抓到的第一个真问题是 `AnxHttpDate.h` 用了 `size_t` 却没 include
+`<cstddef>`——MSVC x64 上被间接引入所以能编，359 条 host 断言也全过，
+真实工具链直接拒绝。
+
+### 第 5 层：`lib/AnxSyncIo` 的交叉编译 —— **未完成**
+
+`AnxSyncIo` 与两个 Activity 依赖 Arduino / ESP-IDF，需要完整的头文件搜索路径。
+手工枚举行不通：ESP-IDF 的 include 布局由构建脚本生成，每解决一层就出现下一层。
+实测的依赖链（每一层都是新的 `fatal error`）：
+
+```
+FreeRTOS.h
+  → FreeRTOSConfig.h
+    → freertos/FreeRTOSConfig_arch.h
+      → portmacro.h
+        → spinlock.h
+          → soc/soc_caps.h
+            → ...
+```
+
+过程中确认的几个必要（但不充分）条件，供以后需要时参考：
+
+- GCC 的 response file（`@file`）里**反斜杠是转义符**，必须写成正斜杠，
+  否则 `D:\code\...` 会被吃成 `D:code...`
+- `-include X` 在 `@rsp` 之前处理，那时 `-I` 还没生效，所以 `-include` 要放进 rsp
+- PowerShell 里 `@file` 会被当特殊语法，需写成 `` "`@$path" ``
+
+停下这条路的理由和上面第 3 层一样：继续做下去是「复刻 PlatformIO 的构建脚本」，
+不是「验证本项目代码」。
 
 ## 复现
 
@@ -103,6 +174,8 @@ python tools\pio.py --version       # 验证（成功）
 
 python tools\pio.py run -d firmware -e onepage
 # 下载平台 → WinError 5 失败
+
+python tools\crosscompile_anx.py    # 绕开 pio，纯逻辑层交叉编译（成功）
 ```
 
 在有正常文件权限的机器上，直接 `pip install platformio && pio run -e onepage`
@@ -110,12 +183,15 @@ python tools\pio.py run -d firmware -e onepage
 
 ## 对项目验证的影响
 
-**固件整体编译仍未验证。** 这意味着：
+**固件整体编译仍未验证。** 当前的验证层级：
 
-- `lib/AnxSyncIo/`（`AnxWebDavClient`、`AnxCredentialStore`、`AnxProgressStore`）
-  与两个 UI 文件的**签名与类型错误无法排除**
-- 交叉编译特有的问题（头文件顺序、平台宏、链接顺序）无法发现
+| 层 | 手段 | 覆盖 |
+|---|---|---|
+| `lib/AnxSync` 纯逻辑 | 359 条 host 断言 + **真实 RISC-V 交叉编译** | ✅ 编译 + 逻辑 |
+| `lib/AnxSyncIo` | MSVC 桩编译（`check_io_layer.py`） | ⚠️ 语法与类型，非真工具链 |
+| 两个 Activity | 静态引用 + 签名检查 | ⚠️ 只有符号存在性 |
+| 整体链接 | 无 | ❌ |
+| 真机运行 | 无 | ❌ |
 
-替代手段已经用到极限：MSVC 桩编译（IO 层）、静态引用检查（UI 层）、
-跨语言契约对拍。这些能覆盖大部分逻辑错误，但覆盖不了「在真实 ESP-IDF 环境下
-是否编译通过」。
+仍未排除：`AnxSyncIo` 与 UI 文件在真实 ESP-IDF 环境下的签名/类型错误、
+交叉编译特有的问题（平台宏、链接顺序）、以及**任何运行时行为**。
