@@ -11,17 +11,22 @@ compiler:
 
 tools/verify_contract.py proves the *data* survives the crossing: it runs a C++
 probe and compares field names, types and the boundary percentage. What it cannot
-check is the Dart side's *behaviour*, because no Dart SDK exists on this machine -
-`dart analyze` has never run, and the merge logic has never executed.
+check is the Dart side's *behaviour*.
 
-So this file does the one thing that is possible offline: it reads the Dart source
-and asserts the specific decisions that make the merge safe. Those decisions are
-small, load-bearing, and easy to lose in a refactor:
+A Dart SDK is now available locally (see tools/README.md), which makes two things
+possible that were not before: `dart format` parses the file, and
+tools/dart_merge_tests.dart executes the merge decisions. Both found real defects
+on first use. What neither can do is `dart analyze` over the whole package - pub get
+needs to spawn `cmd /c git`, which the sandbox blocks.
+
+So this file stays: it reads the Dart source and asserts the specific decisions that
+make the merge safe, as a fast guard against a refactor quietly dropping one. Those
+decisions are small, load-bearing, and each fails silently:
 
   1. Only `reading_percentage` is written. `last_read_position` (the EPUB CFI) must
      never be touched - the e-reader has no DOM and cannot produce a valid one.
-  2. An entry is applied only when strictly newer. A stale device must not drag the
-     phone backwards.
+  2. An entry is applied only when strictly newer, and an unparseable timestamp is
+     skipped rather than applied.
   3. The near-equal check exists, so an unchanged position does not bump
      update_time and ping-pong between device and phone forever.
   4. The merge is reachable from the sync flow at all. Twice in this project a
@@ -108,9 +113,17 @@ def main() -> int:
 
     # ---- 2. Strictly-newer timestamp guard ------------------------------------
     #
-    # `!updatedAt.isAfter(book.updateTime)` skips equal AND older. If this becomes
-    # `!>=` or the guard disappears, a device that has been sitting in a drawer
-    # rewrites the phone's progress backwards on every sync.
+    # The guard is two checks: reject an unparseable timestamp, then require the
+    # parsed one to be strictly newer. Both matter.
+    #
+    # Strictness: `!isAfter` skips equal AND older. Loosen it to `>=` and a device
+    # left in a drawer rewrites the phone backwards on every sync.
+    #
+    # Rejecting unparseable values: this used to be
+    # `if (updatedAt != null && !updatedAt.isAfter(...))`, which let a null through.
+    # A malformed `updated_at` - a float, a stray string - therefore disabled the
+    # protection entirely and applied whatever percentage arrived. Verified with a
+    # real Dart run: "garbage", null and 1.5 all evaluated to apply=true.
     c.require(
         "timestamp",
         "isAfter" in merge,
@@ -118,8 +131,20 @@ def main() -> int:
     )
     c.require(
         "timestamp",
-        re.search(r"updatedAt\s*!=\s*null\s*&&\s*!updatedAt\.isAfter", merge) is not None,
-        "the guard must be `updatedAt != null && !updatedAt.isAfter(book.updateTime)`",
+        re.search(r"if\s*\(\s*updatedAt\s*==\s*null\s*\)\s*\{\s*\+\+skipped", merge) is not None,
+        "an unparseable updated_at must be skipped, not applied - otherwise the "
+        "timestamp guard is bypassed by sending a malformed value",
+    )
+    c.require(
+        "timestamp",
+        re.search(r"if\s*\(\s*!\s*updatedAt\.isAfter", merge) is not None,
+        "after the null check the guard must be `!updatedAt.isAfter(book.updateTime)`",
+    )
+    # The old shape must be gone: a null-permissive guard reintroduces the bypass.
+    c.require(
+        "timestamp",
+        re.search(r"updatedAt\s*!=\s*null\s*&&", merge) is None,
+        "the null-permissive form `updatedAt != null && ...` must not come back",
     )
 
     # ---- 3. Near-equal guard ---------------------------------------------------
@@ -196,6 +221,22 @@ def main() -> int:
         "path",
         re.search(r"remotePath\s*=\s*'anx/onepage/progress\.json'", merge) is not None,
         "the remote path must stay anx/onepage/progress.json",
+    )
+
+    # ---- 9. The result type is top-level --------------------------------------
+    #
+    # Dart forbids a class declaration inside a class body, and this file shipped
+    # with exactly that ("class Result" nested in OnepageProgressMerge). A parser
+    # catches it; this check catches it earlier and with a clearer message.
+    c.require(
+        "syntax",
+        re.search(r"^\s{2,}class\s+\w+", merge, re.MULTILINE) is None,
+        "no class may be declared inside another class (Dart forbids it)",
+    )
+    c.require(
+        "syntax",
+        "class OnepageMergeResult" in merge,
+        "the result type must exist at the top level as OnepageMergeResult",
     )
 
     return c.report()
