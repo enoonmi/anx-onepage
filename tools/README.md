@@ -15,15 +15,38 @@
 | `verify_contract.py` | 跑 C++ 探针，比对固件写出与 Dart 侧读取的**数据契约**（字段名、类型、边界百分比） |
 | `check_call_graph.py` | 找出「声明了却没有任何生产调用方」的公开函数——本项目最严重的两个缺陷都是这一类 |
 | `check_dart_invariants.py` | 静态核对 Dart 合并代码的关键守卫（CFI 不可写、时间戳严格更新、近似相等防抖） |
+| `dart_merge_tests.dart` | **可执行**的 Dart 合并逻辑测试（需 SDK，见下） |
 | `check_stub_fidelity.py` | 确认 host 测试桩不比真实头文件更宽松 |
 | `check_ui_signatures.py` | 核对 UI 调用签名与固件一致 |
 | `check_anx_patch.py` | 核对 anx-reader 侧补丁引用完整 |
 | `check_workflows.py` | 校验 CI workflow YAML 结构 |
 
-`check_dart_invariants.py` 存在的理由：本机没有 Dart SDK，`dart analyze` 从未跑过，
-Dart 侧逻辑从未执行。`verify_contract.py` 只能证明**数据**能穿过边界，证明不了
-**行为**。这个脚本读源码，断言那些一旦丢失就会静默出错的判断。
+`check_dart_invariants.py` 存在的理由：`verify_contract.py` 只能证明**数据**能穿过
+边界，证明不了**行为**。这个脚本读源码，断言那些一旦丢失就会静默出错的判断。
 它是形状检查，不等于类型检查。
+
+## Dart SDK（可选，但强烈建议）
+
+完整 `dart analyze` 需要 `pub get`，而它要 spawn `cmd /c git`，沙箱禁止；
+依赖链也深到 Flutter。但**语法检查不需要依赖**，且能发现致命错误：
+
+```powershell
+# 下载（约 230MB，一次性）
+dart-sdk\bin\dart.exe format --output=none --set-exit-if-changed `
+    anx-reader\lib\service\sync\onepage_progress_merge.dart
+# exit 0/1 = 语法没问题；exit 65 = 解析失败
+```
+
+这一条命令就抓到过 `class Result` 嵌套在 class 内部——Dart 不允许，文件从未被编译过。
+
+`dart_merge_tests.dart` 是可执行测试，把合并**决策**（不是 I/O）复制成自包含形式：
+
+```powershell
+dart-sdk\bin\dart.exe run tools\dart_merge_tests.dart    # 30 checks
+```
+
+它不验证真实文件，只验证算法与守卫。真实文件的守卫由上面的 grep 脚本盯着，
+两边互补。`dart-sdk/`、`.dart-sdk-dl/`、`.pub-cache/` 已在根 `.gitignore` 中排除。
 
 ## 规划中
 
