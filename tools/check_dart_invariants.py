@@ -228,9 +228,14 @@ def main() -> int:
     # Dart forbids a class declaration inside a class body, and this file shipped
     # with exactly that ("class Result" nested in OnepageProgressMerge). A parser
     # catches it; this check catches it earlier and with a clearer message.
+    #
+    # The indent pattern uses [ \t], not \s: stripping // comments leaves blank
+    # lines behind, and \s{2,} matched straight across them, so a top-level class
+    # sitting under a doc comment looked nested. Caught by this check failing on
+    # correct code.
     c.require(
         "syntax",
-        re.search(r"^\s{2,}class\s+\w+", merge, re.MULTILINE) is None,
+        re.search(r"^[ \t]{2,}class[ \t]+\w+", merge, re.MULTILINE) is None,
         "no class may be declared inside another class (Dart forbids it)",
     )
     c.require(
